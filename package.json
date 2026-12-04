@@ -1,0 +1,31 @@
+{
+  "name": "pi-mistral-sub",
+  "version": "0.1.0",
+  "description": "Lean OMP plugin to use Mistral via a Mistral Vibe subscription (browser sign-in, no API billing)",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/summoningshells/pi-mistral-sub.git"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "omp": {
+    "name": "pi-mistral-sub",
+    "description": "Mistral Vibe subscription provider (browser PKCE sign-in, no API key required)",
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "scripts": {
+    "test": "bun test"
+  }
+}
