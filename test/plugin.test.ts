@@ -1,6 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import mistralVibeExtension, { PROVIDER_ID, type ProviderRegistrationConfig } from "../src/index";
-import { FALLBACK_MODELS, fetchMistralVibeModels, mapMistralApiModel, MISTRAL_API_BASE_URL } from "../src/models";
+import {
+	buildModelCatalogUrl,
+	FALLBACK_MODELS,
+	fetchMistralVibeModels,
+	mapMistralCatalogModel,
+	MISTRAL_API_BASE_URL,
+} from "../src/models";
 import { CONSOLE_ORIGIN, generatePkce, loginMistralVibe, parseRetryAfterMs, validateConsoleUrl } from "../src/vibe-auth";
 
 function jsonResponse(body: unknown, status = 200, headers?: Record<string, string>): Response {
@@ -179,6 +185,13 @@ describe("loginMistralVibe", () => {
 });
 
 describe("models", () => {
+	it("builds the Vibe Code model catalog URL cleanly", () => {
+		expect(buildModelCatalogUrl()).toBe("https://api.mistral.ai/v1/model-catalog?surface=vibe-code");
+		expect(buildModelCatalogUrl("https://api.eu.mistral.ai/v1/")).toBe(
+			"https://api.eu.mistral.ai/v1/model-catalog?surface=vibe-code",
+		);
+	});
+
 	it("returns fallback models when unauthenticated without network calls", async () => {
 		let called = false;
 		const models = await fetchMistralVibeModels(undefined, {
@@ -191,77 +204,190 @@ describe("models", () => {
 		expect(models).toEqual(FALLBACK_MODELS);
 	});
 
-	it("filters non-chat models, maps capabilities, and sets zero subscription cost", async () => {
-		const mockFetch = (async () =>
-			jsonResponse({
-				data: [
-					{
-						id: "mistral-embed",
-						capabilities: { completion_chat: false },
-						max_context_length: 8192,
-					},
-					{
-						id: "mistral-large-4",
-						capabilities: { completion_chat: true, vision: true, reasoning: true },
-						max_context_length: 1_000_000,
-					},
+	it("fetches /model-catalog?surface=vibe-code, filters plan-locked/non-runnable models, and preserves order with recommended first", async () => {
+		let requestedUrl = "";
+		let requestedHeaders: Record<string, string> | undefined;
+
+		const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+			requestedUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			requestedHeaders = init?.headers as Record<string, string> | undefined;
+			return jsonResponse({
+				models: [
 					{
 						id: "mistral-vibe-cli-latest",
-						name: "mistral-medium-latest",
-						capabilities: { completion_chat: true, vision: true },
-						max_context_length: 256_000,
+						label: "Mistral Medium 3.5",
+						recommended: false,
+						max_context_length: 262_144,
+						parameters: { reasoning: ["none", "high"] },
+						capabilities: { function_calling: true, vision: true },
+						provider: "mistral",
+						requires: null,
 					},
 					{
-						id: "devstral-custom-2605",
-						capabilities: { completion_chat: true, vision: false, reasoning: true },
-						max_context_length: 131_072,
+						id: "zai-glm-5-4",
+						label: "GLM 5.4",
+						max_context_length: 200_000,
+						capabilities: { completion_chat: true, function_calling: true, vision: true },
+						requires: { kind: "higher_plan", plan: ["team"] },
+					},
+					{
+						id: "gateway-only-model",
+						label: "Gateway Model",
+						max_context_length: 128_000,
+						capabilities: { completion_chat: true, function_calling: true },
+						provider: "internal-ai-gateway",
+					},
+					{
+						id: "mistral-embed",
+						label: "Mistral Embed",
+						max_context_length: 8192,
+						capabilities: { completion_chat: false, function_calling: false },
+					},
+					{
+						id: "chat-without-tools",
+						label: "No Tools",
+						max_context_length: 128_000,
+						capabilities: { completion_chat: true, function_calling: false },
+					},
+					{
+						id: "mistral-large-4-0",
+						label: "Mistral Large 4",
+						recommended: true,
+						max_context_length: 1_048_576,
+						parameters: { reasoning: ["high", "low", "medium"] },
+						capabilities: { completion_chat: true, function_calling: true, vision: true },
+					},
+					{
+						id: "devstral-2",
+						label: "Devstral 2",
+						max_context_length: 262_144,
+						parameters: { reasoning: [] },
+						capabilities: { function_calling: true, vision: false },
 					},
 				],
-			})) as typeof fetch;
+			});
+		}) as typeof fetch;
 
-		const models = await fetchMistralVibeModels("vibe-key", { fetch: mockFetch });
-		expect(models.map(m => m.id)).toEqual([
-			"mistral-vibe-cli-latest",
-			"mistral-large-4",
-			"devstral-custom-2605",
-		]);
-		expect(models[1]).toMatchObject({
-			id: "mistral-large-4",
+		const models = await fetchMistralVibeModels("vibe-key", {
+			fetch: mockFetch,
+			userAgent: "mistral-client-python/Mistral-Vibe/3.2.1",
+		});
+
+		expect(requestedUrl).toBe("https://api.mistral.ai/v1/model-catalog?surface=vibe-code");
+		expect(requestedHeaders).toMatchObject({
+			Authorization: "Bearer vibe-key",
+			Accept: "application/json",
+			"User-Agent": "mistral-client-python/Mistral-Vibe/3.2.1",
+		});
+		expect(models.map(m => m.id)).toEqual(["mistral-large-4-0", "mistral-vibe-cli-latest", "devstral-2"]);
+		expect(models[0]).toEqual({
+			id: "mistral-large-4-0",
+			name: "Mistral Large 4",
 			reasoning: true,
+			thinking: { mode: "effort", efforts: ["low", "medium", "high"] },
 			input: ["text", "image"],
-			contextWindow: 1_000_000,
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			thinking: { mode: "effort", efforts: ["low", "medium", "high"] },
-		});
-		expect(models[2]).toMatchObject({
-			id: "devstral-custom-2605",
-			reasoning: true,
-			input: ["text"],
-			contextWindow: 131_072,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		});
-	});
-
-	it("skips invalid model rows cleanly", () => {
-		expect(mapMistralApiModel({ id: "" })).toBeNull();
-		expect(mapMistralApiModel({ id: "ocr-latest", capabilities: { completion_chat: false } })).toBeNull();
-	});
-
-	it("keeps snapshot IDs distinct and respects explicit vision=false", () => {
-		const mapped = mapMistralApiModel({
-			id: "mistral-large-4-2603",
-			aliases: ["mistral-large-4"],
-			capabilities: { completion_chat: true, vision: false },
-			max_context_length: 1_000_000,
-		});
-		expect(mapped).toMatchObject({
-			id: "mistral-large-4-2603",
-			name: "mistral-large-4-2603",
-			input: ["text"],
-			reasoning: true,
-			thinking: { mode: "effort", efforts: ["low", "medium", "high"] },
+			contextWindow: 1_048_576,
 			maxTokens: 65_536,
 		});
+		expect(models[1]).toEqual({
+			id: "mistral-vibe-cli-latest",
+			name: "Mistral Medium 3.5",
+			reasoning: true,
+			thinking: { mode: "effort", efforts: ["high"] },
+			input: ["text", "image"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 262_144,
+			maxTokens: 32_768,
+		});
+		expect(models[2]).toEqual({
+			id: "devstral-2",
+			name: "Devstral 2",
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 262_144,
+			maxTokens: 32_768,
+		});
+	});
+
+	it("skips invalid, plan-gated, and non-runnable catalog entries cleanly", () => {
+		expect(mapMistralCatalogModel({ id: "" })).toBeNull();
+		expect(
+			mapMistralCatalogModel({
+				id: "ocr-latest",
+				capabilities: { completion_chat: false, function_calling: true },
+			}),
+		).toBeNull();
+		expect(
+			mapMistralCatalogModel({
+				id: "no-caps",
+				label: "No Caps",
+			}),
+		).toBeNull();
+		expect(
+			mapMistralCatalogModel({
+				id: "locked-model",
+				label: "Locked",
+				requires: { kind: "higher_plan" },
+				capabilities: { function_calling: true },
+			}),
+		).toBeNull();
+		expect(
+			mapMistralCatalogModel({
+				id: "other-provider",
+				label: "Other",
+				provider: "bedrock",
+				capabilities: { function_calling: true },
+			}),
+		).toBeNull();
+	});
+
+	it("maps catalog labels, explicit vision=false, explicit empty reasoning, and max_output_tokens", () => {
+		const mapped = mapMistralCatalogModel({
+			id: "mistral-large-4-2603",
+			label: "Mistral Large 4 (Preview)",
+			aliases: ["mistral-large-4-0"],
+			capabilities: { function_calling: true, vision: false },
+			max_context_length: 1_000_000,
+			parameters: { reasoning: ["off", "high", "low", "high"], max_output_tokens: 81_920 },
+		});
+		expect(mapped).toEqual({
+			id: "mistral-large-4-2603",
+			name: "Mistral Large 4 (Preview)",
+			input: ["text"],
+			reasoning: true,
+			thinking: { mode: "effort", efforts: ["low", "high"] },
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 1_000_000,
+			maxTokens: 81_920,
+		});
+
+		const explicitlyNoReasoning = mapMistralCatalogModel({
+			id: "mistral-large-4-0",
+			label: "Mistral Large 4 (Fast)",
+			capabilities: { function_calling: true, vision: true },
+			parameters: { reasoning: ["none"] },
+		});
+		expect(explicitlyNoReasoning?.reasoning).toBeUndefined();
+		expect(explicitlyNoReasoning?.thinking).toBeUndefined();
+	});
+
+	it("falls back to FALLBACK_MODELS on empty or malformed catalog payloads and throws on HTTP errors", async () => {
+		const emptyModels = await fetchMistralVibeModels("vibe-key", {
+			fetch: (async () => jsonResponse({ models: [] })) as typeof fetch,
+		});
+		expect(emptyModels).toEqual(FALLBACK_MODELS);
+
+		const malformed = await fetchMistralVibeModels("vibe-key", {
+			fetch: (async () => jsonResponse({ data: [] })) as typeof fetch,
+		});
+		expect(malformed).toEqual(FALLBACK_MODELS);
+
+		await expect(
+			fetchMistralVibeModels("vibe-key", {
+				fetch: (async () => jsonResponse({ detail: "unauthorized" }, 401)) as typeof fetch,
+			}),
+		).rejects.toThrow(/HTTP 401/);
 	});
 });
 

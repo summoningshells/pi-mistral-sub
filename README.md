@@ -36,7 +36,7 @@ Inside an active session, use `/login mistral-vibe` and `/model`.
 
 ## Notes
 
-- Registers an isolated `mistral-vibe` provider via Mistral Console's PKCE browser flow and discovers models from `/v1/models`.
+- Registers an isolated `mistral-vibe` provider via Mistral Console's PKCE browser flow and discovers runnable Vibe plan models from `/v1/model-catalog?surface=vibe-code`.
 - Does not read `MISTRAL_API_KEY`, so requests won't fall back to pay-as-you-go billing.
 - Sends the Vibe CLI `User-Agent` and request `metadata` required for Vibe Code quota billing. Bump `VIBE_USER_AGENT` in `src/index.ts` when [mistral-vibe](https://github.com/mistralai/mistral-vibe) releases.
 

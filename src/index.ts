@@ -77,6 +77,6 @@ export default function mistralVibeExtension(pi: ExtensionAPI): void {
 			name: "Mistral Vibe (Subscription)",
 			login: loginMistralVibe,
 		},
-		fetchDynamicModels: apiKey => fetchMistralVibeModels(apiKey),
+		fetchDynamicModels: apiKey => fetchMistralVibeModels(apiKey, { userAgent: VIBE_USER_AGENT }),
 	});
 }
