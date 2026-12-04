@@ -1,6 +1,7 @@
 # pi-mistral-sub
 
 [Oh My Pi](https://omp.sh) plugin for using Mistral models through a Mistral Vibe subscription.
+<img width="1496" height="1007" alt="image" src="https://github.com/user-attachments/assets/066a6358-a8ee-4f42-a1f4-efa6e4b2dbe1" />
 
 ## Install
 
